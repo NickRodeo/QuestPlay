@@ -1,5 +1,8 @@
-node_modules
-# Keep environment variables out of version control
+node_modules/
 .env
-
-/generated/prisma
+dist/
+build/
+.DS_Store
+.agents/
+.claude/
+.windsurf/
