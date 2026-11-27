@@ -7,73 +7,288 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ==========================================
+// ENUMS
+// ==========================================
+
 enum Role {
   ADMIN
   PEGAWAI
-  MEMBER
+  PELANGGAN
 }
 
 enum UserStatus {
   ACTIVE
-  SUSPENDED
+  INACTIVE
 }
 
 enum UnitStatus {
-  AVAILABLE
-  RESERVED
-  IN_USE
+  AVAILABLE     // Tersedia
+  RESERVED      // Dipesan (hold_until aktif)
+  OCCUPIED      // Dipakai (sesi berjalan)
+  PAUSED        // Dijeda (sesi pause)
+  MAINTENANCE   // Maintenance
+}
+
+enum SessionStatus {
+  RUNNING
   PAUSED
-  MAINTENANCE
+  COMPLETED
+  CORRECTED
 }
 
-model Tier {
-  id               Int     @id @default(autoincrement())
-  name             String  @unique // Bronze, Silver, Gold
-  minSpend         Int     @default(0)
-  pointMultiplier  Float   @default(1.0) // 1x, 1.25x, 1.5x
-  users            User[]
-
-  @@map("tiers")
+enum ReservationStatus {
+  ACTIVE        // Reservasi aktif / ditahan
+  COMPLETED     // Sudah masuk sesi bermain
+  CANCELLED     // Dibatalkan member
+  EXPIRED       // Hangus lewat hold_until
 }
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  QUEUED
+  PREPARING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  GATEWAY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+}
+
+enum PayableType {
+  SESSION
+  FOOD_ORDER
+}
+
+// ==========================================
+// 1. USER
+// ==========================================
 
 model User {
-  id              Int        @id @default(autoincrement())
-  name            String
-  email           String     @unique
-  phone           String?    @unique
-  password        String
-  role            Role       @default(MEMBER)
-  status          UserStatus @default(ACTIVE)
-  memberCode      String?    @unique // Untuk scan QR / kode member di kasir
-  tierId          Int?
-  tier            Tier?      @relation(fields: [tierId], references: [id])
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  id          Int        @id @default(autoincrement())
+  memberCode  String?    @unique @map("member_code")
+  name        String
+  email       String     @unique
+  phone       String?    @unique
+  password    String
+  role        Role       @default(PELANGGAN)
+  status      UserStatus @default(ACTIVE)
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  operatorSessions RentalSession[] @relation("OperatorSessions")
+  customerSessions RentalSession[] @relation("CustomerSessions")
+  reservations     Reservation[]
+  unitReviews      UnitReview[]
+  foodOrders       FoodOrder[]     @relation("CustomerOrders")
+  claimedOrders    FoodOrder[]     @relation("StaffOrders")
+  shifts           Shift[]
 
   @@map("users")
 }
 
+// ==========================================
+// 2. UNIT & KATEGORI
+// ==========================================
+
 model UnitCategory {
-  id          Int     @id @default(autoincrement())
-  name        String  @unique // PS5, Xbox Series X, PC Gaming
-  hourlyRate  Int     // Tarif per jam dalam Rupiah
-  units       Unit[]
+  id          Int      @id @default(autoincrement())
+  nama        String   @unique
+  tarifPerJam Int      @map("tarif_per_jam")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  units Unit[]
 
   @@map("unit_categories")
 }
 
 model Unit {
-  id           Int          @id @default(autoincrement())
-  categoryId   Int
-  category     UnitCategory @relation(fields: [categoryId], references: [id])
-  code         String       @unique // Contoh: PS5-01, PC-02
-  status       UnitStatus   @default(AVAILABLE)
-  description  String?      @db.Text // Contoh: "Dekat AC, layar 144Hz"
-  locationTags Json?        // Contoh: ["dekat AC", "pojok"]
-  ratingAvg    Float        @default(0)
-  ratingCount  Int          @default(0)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id           Int        @id @default(autoincrement())
+  categoryId   Int        @map("category_id")
+  kode         String     @unique
+  status       UnitStatus @default(AVAILABLE)
+  description  String?    @db.Text
+  locationTags Json?      @map("location_tags")
+  ratingAvg    Float      @default(0) @map("rating_avg")
+  ratingCount  Int        @default(0) @map("rating_count")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  category       UnitCategory    @relation(fields: [categoryId], references: [id])
+  rentalSessions RentalSession[]
+  reservations   Reservation[]
+  unitReviews    UnitReview[]
 
   @@map("units")
+}
+
+// ==========================================
+// 3. BILLING & SESI BERMAIN
+// ==========================================
+
+model RentalSession {
+  id                Int           @id @default(autoincrement())
+  unitId            Int           @map("unit_id")
+  operatorId        Int           @map("operator_id")
+  customerId        Int?          @map("customer_id")
+  namaPelanggan     String?       @map("nama_pelanggan")
+  startedAt         DateTime      @default(now()) @map("started_at")
+  pausedAt          DateTime?     @map("paused_at")
+  endedAt           DateTime?     @map("ended_at")
+  totalPauseSeconds Int           @default(0) @map("total_pause_seconds")
+  tarifSnapshot     Int           @map("tarif_snapshot")
+  durasiDetik       Int           @default(0) @map("durasi_detik")
+  subtotal          Int           @default(0)
+  total             Int           @default(0)
+  paymentStatus     PaymentStatus @default(PENDING) @map("payment_status")
+  status            SessionStatus @default(RUNNING)
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  unit        Unit         @relation(fields: [unitId], references: [id])
+  operator    User         @relation("OperatorSessions", fields: [operatorId], references: [id])
+  customer    User?        @relation("CustomerSessions", fields: [customerId], references: [id])
+  foodOrders  FoodOrder[]
+  reservation Reservation?
+  unitReview  UnitReview?
+
+  @@map("rental_sessions")
+}
+
+// ==========================================
+// 4. RESERVASI
+// ==========================================
+
+model Reservation {
+  id          Int               @id @default(autoincrement())
+  unitId      Int               @map("unit_id")
+  memberId    Int               @map("member_id")
+  reservedFor DateTime          @map("reserved_for")
+  holdUntil   DateTime          @map("hold_until")
+  status      ReservationStatus @default(ACTIVE)
+  sessionId   Int?              @unique @map("session_id")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  unit    Unit           @relation(fields: [unitId], references: [id])
+  member  User           @relation(fields: [memberId], references: [id])
+  session RentalSession? @relation(fields: [sessionId], references: [id])
+
+  @@map("reservations")
+}
+
+// ==========================================
+// 5. RATING UNIT
+// ==========================================
+
+model UnitReview {
+  id        Int      @id @default(autoincrement())
+  sessionId Int      @unique @map("session_id")
+  unitId    Int      @map("unit_id")
+  memberId  Int      @map("member_id")
+  rating    Int
+  tags      Json?
+  comment   String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at")
+
+  session RentalSession @relation(fields: [sessionId], references: [id])
+  unit    Unit          @relation(fields: [unitId], references: [id])
+  member  User          @relation(fields: [memberId], references: [id])
+
+  @@map("unit_reviews")
+}
+
+// ==========================================
+// 6. JAJANAN / F&B (POS & WEB)
+// ==========================================
+
+model Product {
+  id        Int      @id @default(autoincrement())
+  nama      String
+  kategori  String
+  harga     Int
+  stok      Int      @default(0)
+  foto      String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  items FoodOrderItem[]
+
+  @@map("products")
+}
+
+model FoodOrder {
+  id            Int           @id @default(autoincrement())
+  sessionId     Int?          @map("session_id")
+  customerId    Int?          @map("customer_id")
+  staffId       Int?          @map("staff_id")
+  unitKode      String?       @map("unit_kode")
+  total         Int
+  paymentStatus PaymentStatus @default(PENDING) @map("payment_status")
+  status        OrderStatus   @default(PENDING_PAYMENT)
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  session  RentalSession?  @relation(fields: [sessionId], references: [id])
+  customer User?           @relation("CustomerOrders", fields: [customerId], references: [id])
+  staff    User?           @relation("StaffOrders", fields: [staffId], references: [id])
+  items    FoodOrderItem[]
+
+  @@map("food_orders")
+}
+
+model FoodOrderItem {
+  id          Int @id @default(autoincrement())
+  foodOrderId Int @map("food_order_id")
+  productId   Int @map("product_id")
+  qty         Int
+  hargaSatuan Int @map("harga_satuan")
+  subtotal    Int
+
+  foodOrder FoodOrder @relation(fields: [foodOrderId], references: [id])
+  product   Product   @relation(fields: [productId], references: [id])
+
+  @@map("food_order_items")
+}
+
+// ==========================================
+// 7. PEMBAYARAN & SHIFT KASIR
+// ==========================================
+
+model Payment {
+  id          Int           @id @default(autoincrement())
+  payableType PayableType   @map("payable_type")
+  payableId   Int           @map("payable_id")
+  metode      PaymentMethod
+  jumlah      Int
+  gatewayRef  String?       @unique @map("gateway_ref")
+  status      PaymentStatus @default(PENDING)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  @@map("payments")
+}
+
+model Shift {
+  id       Int       @id @default(autoincrement())
+  staffId  Int       @map("staff_id")
+  openedAt DateTime  @default(now()) @map("opened_at")
+  closedAt DateTime? @map("closed_at")
+  kasAwal  Int       @map("kas_awal")
+  kasAkhir Int?      @map("kas_akhir")
+  selisih  Int?
+
+  staff User @relation(fields: [staffId], references: [id])
+
+  @@map("shifts")
 }
