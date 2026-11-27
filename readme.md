@@ -1,19 +1,19 @@
 # QuestPlay - Sistem Manajemen Rental Game (PS / Xbox / PC)
 
-Aplikasi web manajemen rental game di tempat (_on-site_) untuk mengelola operasional konsol PlayStation, Xbox, dan PC secara _real-time_[cite: 1].
+Aplikasi web manajemen rental game di tempat (_on-site_) untuk mengelola operasional konsol PlayStation, Xbox, dan PC secara _real-time_.
 
 ## Fitur Utama
 
-- **Live Per-Second Billing:** Perhitungan biaya berjalan setiap detik secara presisi tanpa pembulatan per jam[cite: 1].
-- **Papan Perangkat Publik:** Pemantauan status seluruh unit (Tersedia, Dipesan, Dipakai, Dijeda, Maintenance) secara langsung tanpa perlu login[cite: 1].
-- **Sistem Gamifikasi Member:** Akumulasi poin berbasis _ledger_, sistem _tier_ (Bronze, Silver, Gold), serta penyelesaian _quest_ harian/mingguan yang dapat ditukar hadiah[cite: 1].
-- **Reservasi & F&B POS:** Pemesanan unit dengan batas waktu tahan (_hold time_), pemesanan jajanan ke unit, serta dukungan pembayaran tunai maupun _payment gateway_[cite: 1].
+- **Live Per-Second Billing:** Perhitungan biaya berjalan setiap detik secara presisi tanpa pembulatan per jam.
+- **Papan Perangkat Publik:** Pemantauan status seluruh unit (Tersedia, Dipesan, Dipakai, Dijeda, Maintenance) secara langsung tanpa perlu login.
+- **Sistem Gamifikasi Member:** Akumulasi poin berbasis _ledger_, sistem _tier_ (Bronze, Silver, Gold), serta penyelesaian _quest_ harian/mingguan yang dapat ditukar hadiah.
+- **Reservasi & F&B POS:** Pemesanan unit dengan batas waktu tahan (_hold time_), pemesanan jajanan ke unit, serta dukungan pembayaran tunai maupun _payment gateway_.
 
 ## Tech Stack
 
 - **Frontend:** React, Vite, Tailwind CSS
 - **Backend:** Node.js, Express.js
-- **Database:** MySQL (Prisma ORM)[cite: 1]
+- **Database:** MySQL (Prisma ORM)
 
 ---
 
