@@ -1,0 +1,79 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  PEGAWAI
+  MEMBER
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum UnitStatus {
+  AVAILABLE
+  RESERVED
+  IN_USE
+  PAUSED
+  MAINTENANCE
+}
+
+model Tier {
+  id               Int     @id @default(autoincrement())
+  name             String  @unique // Bronze, Silver, Gold
+  minSpend         Int     @default(0)
+  pointMultiplier  Float   @default(1.0) // 1x, 1.25x, 1.5x
+  users            User[]
+
+  @@map("tiers")
+}
+
+model User {
+  id              Int        @id @default(autoincrement())
+  name            String
+  email           String     @unique
+  phone           String?    @unique
+  password        String
+  role            Role       @default(MEMBER)
+  status          UserStatus @default(ACTIVE)
+  memberCode      String?    @unique // Untuk scan QR / kode member di kasir
+  tierId          Int?
+  tier            Tier?      @relation(fields: [tierId], references: [id])
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@map("users")
+}
+
+model UnitCategory {
+  id          Int     @id @default(autoincrement())
+  name        String  @unique // PS5, Xbox Series X, PC Gaming
+  hourlyRate  Int     // Tarif per jam dalam Rupiah
+  units       Unit[]
+
+  @@map("unit_categories")
+}
+
+model Unit {
+  id           Int          @id @default(autoincrement())
+  categoryId   Int
+  category     UnitCategory @relation(fields: [categoryId], references: [id])
+  code         String       @unique // Contoh: PS5-01, PC-02
+  status       UnitStatus   @default(AVAILABLE)
+  description  String?      @db.Text // Contoh: "Dekat AC, layar 144Hz"
+  locationTags Json?        // Contoh: ["dekat AC", "pojok"]
+  ratingAvg    Float        @default(0)
+  ratingCount  Int          @default(0)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@map("units")
+}
