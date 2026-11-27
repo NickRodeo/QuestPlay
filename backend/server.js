@@ -5,6 +5,7 @@ const helmet = require("helmet");
 const prisma = require("./config/db");
 
 const authRoutes = require("./routes/authRoutes");
+const unitRoutes = require("./routes/unitRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -14,8 +15,9 @@ app.use(helmet()); // Melindungi HTTP headers
 app.use(cors()); // Mengizinkan akses dari Frontend React
 app.use(express.json()); // Parsing body JSON
 
-// Route API untuk autentikasi
+// Route API
 app.use("/api/auth", authRoutes);
+app.use("/api/units", unitRoutes);
 
 // Route Test Dasar
 app.get("/api/health", (req, res) => {
