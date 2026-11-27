@@ -20,31 +20,9 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Route untuk mengetes simpan & tampilkan data nyata dari MySQL
+// Route untuk mengetes tampilkan data nyata dari MySQL
 app.get("/api/test-db", async (req, res) => {
   try {
-    // 1. Jika belum ada kategori PS5, otomatis buatkan 1 kategori & 1 unit contoh
-    let kategori = await prisma.unitCategory.findFirst({
-      where: { name: "PlayStation 5" },
-    });
-
-    if (!kategori) {
-      kategori = await prisma.unitCategory.create({
-        data: {
-          name: "PlayStation 5",
-          hourlyRate: 15000,
-          units: {
-            create: {
-              code: "PS5-02",
-              description: "TV 55 inch 4K, sofa nyaman",
-              locationTags: ["dekat AC", "pojok"],
-            },
-          },
-        },
-      });
-    }
-
-    // 2. Ambil semua data unit beserta kategorinya dari MySQL
     const daftarUnit = await prisma.unit.findMany({
       include: { category: true },
     });
@@ -56,7 +34,7 @@ app.get("/api/test-db", async (req, res) => {
   } catch (error) {
     res.status(500).json({
       status: "error",
-      message: "Gagal mengakses databases",
+      message: "Gagal mengakses database",
       error: error.message,
     });
   }
