@@ -7,6 +7,7 @@ const prisma = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const unitRoutes = require("./routes/unitRoutes");
 const sessionRoutes = require("./routes/sessionRoutes");
+const shiftRoutes = require("./routes/shiftRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -20,6 +21,7 @@ app.use(express.json()); // Parsing body JSON
 app.use("/api/auth", authRoutes);
 app.use("/api/units", unitRoutes);
 app.use("/api/sessions", sessionRoutes);
+app.use("/api/shifts", shiftRoutes);
 
 // Route Test Dasar
 app.get("/api/health", (req, res) => {
