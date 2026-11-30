@@ -12,6 +12,7 @@ const fnbRoutes = require("./routes/fnbRoutes");
 const reservationRoutes = require("./routes/reservationRoutes");
 const paymentRoutes = require("./routes/paymentRoutes");
 const reviewRoutes = require("./routes/reviewRoutes");
+const questRoutes = require("./routes/questRoutes");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -30,6 +31,7 @@ app.use("/api/fnb", fnbRoutes);
 app.use("/api/reservations", reservationRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/reviews", reviewRoutes);
+app.use("/api/quests", questRoutes);
 
 // Route Test Dasar
 app.get("/api/health", (req, res) => {
