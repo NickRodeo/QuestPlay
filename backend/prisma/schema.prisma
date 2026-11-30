@@ -93,6 +93,9 @@ model User {
   claimedOrders    FoodOrder[]     @relation("StaffOrders")
   shifts           Shift[]
 
+  questClaims      QuestClaim[] @relation("MemberQuestClaims")
+  verifiedClaims   QuestClaim[] @relation("CashierVerifiedClaims")
+
   @@map("users")
 }
 
@@ -291,4 +294,24 @@ model Shift {
   staff User @relation(fields: [staffId], references: [id])
 
   @@map("shifts")
+}
+
+// ==========================================
+// 8. QUEST
+// ==========================================
+
+model QuestClaim {
+  id           Int      @id @default(autoincrement())
+  memberId     Int
+  cashierId    Int
+  questId      String   // Contoh: FIRST_PLAY, MARATHON_GAMER, NIGHT_OWL
+  rewardCode   String   @unique // Contoh: QP-FIRST-QP-0001 (Unique di level DB!)
+  rewardName   String   // Contoh: Gratis Es Teh / Minuman Rp 5.000
+  seasonPeriod String?  // Contoh: 202611 (null jika quest PERMANEN)
+  claimedAt    DateTime @default(now())
+
+  member       User     @relation("MemberQuestClaims", fields: [memberId], references: [id])
+  cashier      User     @relation("CashierVerifiedClaims", fields: [cashierId], references: [id])
+
+  @@map("quest_claims")
 }
