@@ -1,8 +1,13 @@
+import { Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { LogOut, Gamepad2 } from "lucide-react";
 
 export default function DashboardRedirect() {
   const { user, logout } = useAuth();
+
+  if (user?.role === "PELANGGAN") {
+    return <Navigate to="/member" replace />;
+  }
 
   return (
     <div className="min-h-screen bg-[#09090B] text-zinc-100 p-6 sm:p-10">
@@ -17,14 +22,10 @@ export default function DashboardRedirect() {
               <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-zinc-800 text-amber-400">
                 {user?.role}
               </span>
-              {user?.memberCode && (
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-zinc-900 border border-zinc-800 text-zinc-300">
-                  {user.memberCode}
-                </span>
-              )}
             </div>
             <p className="text-xs text-zinc-400 mt-0.5">
-              {user?.email} — Autentikasi UI berhasil terhubung ke backend.
+              {user?.email} — Siap dilanjutkan ke Workstation Kasir & Admin
+              (`feat/ui-kasir`).
             </p>
           </div>
         </div>
