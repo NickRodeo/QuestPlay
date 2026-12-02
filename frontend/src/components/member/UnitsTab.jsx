@@ -93,6 +93,12 @@ export default function UnitsTab({
   const [unitReviews, setUnitReviews] = useState([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
 
+  // Reservasi Penalti
+  const [reservationEligibility, setReservationEligibility] = useState({
+    allowed: true,
+    reason: "",
+  });
+
   const fetchBoardData = useCallback(async () => {
     try {
       // Gunakan endpoint publik /sessions/public yang memuat live billing tiap unit
@@ -104,6 +110,9 @@ export default function UnitsTab({
       if (isMember && !isPublicView) {
         const rRes = await api.get("/reservations/my");
         setMyReservations(rRes.data.data || []);
+        if (rRes.data.eligibility) {
+          setReservationEligibility(rRes.data.eligibility);
+        }
       }
     } catch (err) {
       console.error("Gagal memuat papan unit:", err);
@@ -280,6 +289,18 @@ export default function UnitsTab({
           </button>
         </div>
       )}
+
+      {/* Banner Peringatan Penalti Reservasi */}
+
+      {isMember &&
+        !isPublicView &&
+        !activeReservation &&
+        !reservationEligibility.allowed && (
+          <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+            <span>{reservationEligibility.reason}</span>
+          </div>
+        )}
 
       {/* Filter Kategori + Ringkasan Ketersediaan */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
