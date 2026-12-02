@@ -28,6 +28,122 @@ const expireOverdueReservations = async () => {
   }
 };
 
+// Helper cek kelayakan & penalti reservasi member
+const checkMemberReservationEligibility = async (memberId) => {
+  const now = new Date();
+
+  // 1. Cek apakah sedang memiliki sesi bermain aktif
+  const activeSession = await prisma.rentalSession.findFirst({
+    where: {
+      customerId: memberId,
+      status: { in: ["RUNNING", "PAUSED"] },
+    },
+    include: { unit: true },
+  });
+
+  if (activeSession) {
+    return {
+      allowed: false,
+      reason: `Kamu sedang bermain di unit ${activeSession.unit.kode}. Selesaikan sesi terlebih dahulu sebelum membuat reservasi baru.`,
+    };
+  }
+
+  // 2. Cek apakah masih memiliki reservasi ACTIVE
+  const existingActive = await prisma.reservation.findFirst({
+    where: { memberId, status: "ACTIVE" },
+  });
+
+  if (existingActive) {
+    return {
+      allowed: false,
+      reason:
+        "Kamu masih memiliki reservasi aktif. Selesaikan atau batalkan terlebih dahulu.",
+    };
+  }
+
+  // 3. Cek penalti No-Show (EXPIRED) dalam 30 hari terakhir
+  const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const recentNoShows = await prisma.reservation.findMany({
+    where: {
+      memberId,
+      status: "EXPIRED",
+      updatedAt: { gte: thirtyDaysAgo },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  // Jika sudah >= 3x No-Show dalam 30 hari -> Bekukan reservasi 7 hari dari No-Show terakhir
+  if (recentNoShows.length >= 3) {
+    const lastPenalty = new Date(recentNoShows[0].updatedAt);
+    const freezeUntil = new Date(
+      lastPenalty.getTime() + 7 * 24 * 60 * 60 * 1000
+    );
+    if (now < freezeUntil) {
+      return {
+        allowed: false,
+        reason: `Akunmu terkena pembekuan reservasi online (3x tidak hadir/hangus) hingga ${freezeUntil.toLocaleString(
+          "id-ID",
+          {
+            day: "2-digit",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }
+        )}. Silakan datang langsung (walk-in) ke kasir.`,
+      };
+    }
+  }
+
+  // 4. Cek Cooldown 24 jam setelah 1x No-Show (EXPIRED)
+  if (recentNoShows.length > 0) {
+    const lastNoShow = new Date(recentNoShows[0].updatedAt);
+    const cooldownUntil = new Date(lastNoShow.getTime() + 24 * 60 * 60 * 1000);
+    if (now < cooldownUntil) {
+      return {
+        allowed: false,
+        reason: `Penalti No-Show: Reservasi sebelumnya hangus karena tidak check-in. Kamu baru bisa reservasi lagi setelah ${cooldownUntil.toLocaleString(
+          "id-ID",
+          {
+            day: "2-digit",
+            month: "short",
+            hour: "2-digit",
+            minute: "2-digit",
+          }
+        )}.`,
+      };
+    }
+  }
+
+  // 5. Cek Jeda (Cooldown) 30 menit setelah pembatalan manual (CANCELLED)
+  const lastCancelled = await prisma.reservation.findFirst({
+    where: {
+      memberId,
+      status: "CANCELLED",
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+
+  if (lastCancelled) {
+    const cancelCooldownUntil = new Date(
+      new Date(lastCancelled.updatedAt).getTime() + 30 * 60 * 1000
+    );
+    if (now < cancelCooldownUntil) {
+      const sisaMenit = Math.ceil(
+        (cancelCooldownUntil.getTime() - now.getTime()) / 60000
+      );
+      return {
+        allowed: false,
+        reason: `Jeda anti-spam: Tunggu ${sisaMenit} menit lagi setelah pembatalan reservasi sebelumnya.`,
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    noShowCount30d: recentNoShows.length,
+  };
+};
+
 // POST /api/reservations (Member / Pelanggan)
 const createReservation = async (req, res) => {
   try {
@@ -43,19 +159,12 @@ const createReservation = async (req, res) => {
       });
     }
 
-    // Batasi 1 reservasi aktif per member agar tidak menimbun unit
-    const existingActive = await prisma.reservation.findFirst({
-      where: {
-        memberId,
-        status: "ACTIVE",
-      },
-    });
-
-    if (existingActive) {
-      return res.status(400).json({
+    // Validasi kelayakan, jeda, dan penalti member
+    const eligibility = await checkMemberReservationEligibility(memberId);
+    if (!eligibility.allowed) {
+      return res.status(403).json({
         success: false,
-        message:
-          "Kamu masih memiliki reservasi aktif. Selesaikan atau batalkan terlebih dahulu.",
+        message: eligibility.reason,
       });
     }
 
@@ -68,8 +177,18 @@ const createReservation = async (req, res) => {
       });
     }
 
-    // Default tahan unit selama 15 menit dari waktu kedatangan (maks 60 menit)
-    const durationHold = Math.min(Math.max(Number(holdMinutes) || 15, 5), 60);
+    // Batasi booking maksimal 2 jam ke depan agar adil bagi pengunjung walk-in
+    const maxAdvanceMs = 2 * 60 * 60 * 1000;
+    if (startTime.getTime() - now.getTime() > maxAdvanceMs) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Reservasi hanya dapat dibuat maksimal 2 jam sebelum waktu kedatangan.",
+      });
+    }
+
+    // Durasi tahan unit dikunci antara 15 hingga 30 menit agar tidak mengunci unit terlalu lama
+    const durationHold = Math.min(Math.max(Number(holdMinutes) || 15, 15), 30);
     const holdUntil = new Date(
       Math.max(startTime.getTime(), now.getTime()) + durationHold * 60 * 1000
     );
@@ -115,7 +234,10 @@ const createReservation = async (req, res) => {
       success: true,
       message: `Unit ${
         reservation.unit.kode
-      } berhasil direservasi hingga ${holdUntil.toLocaleTimeString("id-ID")}.`,
+      } berhasil direservasi hingga ${holdUntil.toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}. Harap check-in tepat waktu untuk menghindari penalti No-Show.`,
       data: reservation,
     });
   } catch (error) {
@@ -124,7 +246,7 @@ const createReservation = async (req, res) => {
   }
 };
 
-// GET /api/reservations/my (Member - Riwayat & Reservasi Aktif Sendiri)
+// GET /api/reservations/my (Member - Riwayat, Status Penalti, & Reservasi Aktif Sendiri)
 const getMyReservations = async (req, res) => {
   try {
     await expireOverdueReservations();
@@ -137,7 +259,13 @@ const getMyReservations = async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
-    res.status(200).json({ success: true, data: reservations });
+    const eligibility = await checkMemberReservationEligibility(req.user.id);
+
+    res.status(200).json({
+      success: true,
+      eligibility,
+      data: reservations,
+    });
   } catch (error) {
     res
       .status(500)
@@ -223,7 +351,10 @@ const cancelReservation = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message: `Reservasi unit ${reservation.unit.kode} dibatalkan.`,
+      message:
+        req.user.role === "PELANGGAN"
+          ? `Reservasi unit ${reservation.unit.kode} dibatalkan. Jeda 30 menit berlaku sebelum reservasi berikutnya.`
+          : `Reservasi unit ${reservation.unit.kode} dibatalkan oleh kasir.`,
       data: updated,
     });
   } catch (error) {

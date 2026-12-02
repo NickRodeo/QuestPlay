@@ -7,19 +7,25 @@ import {
   AlertCircle,
 } from "lucide-react";
 import api from "../../api/axios";
+import { useAuth } from "../../context/AuthContext";
 
 export default function FnbTab() {
+  const { user } = useAuth();
   const [products, setProducts] = useState([]);
+  const [activeSession, setActiveSession] = useState(null);
   const [cart, setCart] = useState({});
-  const [catatan, setCatatan] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: "", text: "" });
 
-  const fetchProducts = async () => {
+  const fetchData = async () => {
     try {
-      const res = await api.get("/fnb/products");
-      setProducts(res.data.data || []);
+      const [prodRes, myOrderRes] = await Promise.all([
+        api.get("/fnb/products"),
+        api.get("/fnb/orders/my"),
+      ]);
+      setProducts(Array.isArray(prodRes.data?.data) ? prodRes.data.data : []);
+      setActiveSession(myOrderRes.data?.activeSession || null);
     } catch (err) {
       console.error("Gagal memuat produk F&B:", err);
     } finally {
@@ -28,8 +34,8 @@ export default function FnbTab() {
   };
 
   useEffect(() => {
-    fetchProducts();
-  }, []);
+    fetchData();
+  }, [user?.id]);
 
   const updateQty = (product, delta) => {
     setCart((prev) => {
@@ -58,18 +64,17 @@ export default function FnbTab() {
     setFeedback({ type: "", text: "" });
     try {
       const res = await api.post("/fnb/orders", {
+        sessionId: activeSession ? activeSession.id : undefined,
         items: cartItems.map((item) => ({ productId: item.id, qty: item.qty })),
-        catatan: catatan.trim() || undefined,
       });
       setCart({});
-      setCatatan("");
       setFeedback({
         type: "success",
-        text: `${
-          res.data.message || "Pesanan F&B berhasil dibuat!"
-        } Silakan bayar & ambil di kasir.`,
+        text: activeSession
+          ? `${res.data.message} Tagihan digabung ke sesi unit ${activeSession.unit?.kode}.`
+          : `${res.data.message} Silakan lakukan pembayaran di kasir.`,
       });
-      await fetchProducts();
+      await fetchData();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -90,7 +95,6 @@ export default function FnbTab() {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* Katalog Menu */}
       <div className="lg:col-span-8 space-y-4">
         {feedback.text && (
           <div
@@ -112,7 +116,7 @@ export default function FnbTab() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {products.map((prod) => {
             const qty = cart[prod.id] || 0;
-            const outOfStock = prod.stok <= 0 || !prod.isActive;
+            const outOfStock = Number(prod.stok) <= 0;
 
             return (
               <div
@@ -184,6 +188,20 @@ export default function FnbTab() {
           </span>
         </div>
 
+        <div className="p-2.5 rounded-lg bg-zinc-900 border border-zinc-800 text-[11px]">
+          {activeSession ? (
+            <span className="text-emerald-400">
+              Terhubung ke sesi aktif{" "}
+              <strong>{activeSession.unit?.kode}</strong> (dibayar saat selesai
+              main).
+            </span>
+          ) : (
+            <span className="text-zinc-400">
+              Mode pesan mandiri (bayar langsung di meja kasir).
+            </span>
+          )}
+        </div>
+
         {cartItems.length === 0 ? (
           <p className="text-xs text-zinc-500 py-6 text-center">
             Pilih snack atau minuman di samping untuk mulai memesan.
@@ -208,19 +226,6 @@ export default function FnbTab() {
             ))}
           </div>
         )}
-
-        <div className="space-y-1.5 pt-2 border-t border-zinc-800">
-          <label className="block text-[11px] font-medium text-zinc-400">
-            Catatan / Nomor Meja Unit (Opsional)
-          </label>
-          <input
-            type="text"
-            value={catatan}
-            onChange={(e) => setCatatan(e.target.value)}
-            placeholder="Contoh: Antar ke PS5-01, es sedikit"
-            className="w-full h-9 px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-amber-500"
-          />
-        </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
           <span className="text-xs text-zinc-400">Total Pembayaran</span>

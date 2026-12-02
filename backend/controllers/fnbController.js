@@ -1,5 +1,36 @@
 const prisma = require("../config/db");
 
+// Helper otomatis batalkan pesanan mandiri PENDING_PAYMENT yang melewati 15 menit (anti-order fiktif)
+const expireUnpaidStandaloneOrders = async () => {
+  const cutoff = new Date(Date.now() - 15 * 60 * 1000);
+  const expiredOrders = await prisma.foodOrder.findMany({
+    where: {
+      sessionId: null,
+      status: "PENDING_PAYMENT",
+      paymentStatus: "PENDING",
+      createdAt: { lt: cutoff },
+    },
+    include: { items: true },
+  });
+
+  if (expiredOrders.length > 0) {
+    await prisma.$transaction(async (tx) => {
+      for (const order of expiredOrders) {
+        for (const item of order.items) {
+          await tx.product.update({
+            where: { id: item.productId },
+            data: { stok: { increment: item.qty } },
+          });
+        }
+        await tx.foodOrder.update({
+          where: { id: order.id },
+          data: { status: "CANCELLED" },
+        });
+      }
+    });
+  }
+};
+
 // ==========================================
 // 1. KATALOG PRODUK JAJANAN
 // ==========================================
@@ -7,6 +38,8 @@ const prisma = require("../config/db");
 // GET /api/fnb/products (Publik)
 const getAllProducts = async (req, res) => {
   try {
+    await expireUnpaidStandaloneOrders();
+
     const { kategori, availableOnly } = req.query;
     const whereClause = {};
 
@@ -101,6 +134,8 @@ const updateProduct = async (req, res) => {
 // POST /api/fnb/orders (Semua Role Login: Kasir Walk-in / Member Sesi)
 const createOrder = async (req, res) => {
   try {
+    await expireUnpaidStandaloneOrders();
+
     const { sessionId, unitKode, items } = req.body;
     const userId = req.user.id;
     const userRole = req.user.role;
@@ -112,10 +147,59 @@ const createOrder = async (req, res) => {
       });
     }
 
+    const totalQty = items.reduce((sum, it) => sum + Number(it.qty || 0), 0);
+
     const order = await prisma.$transaction(async (tx) => {
-      // Validasi sesi jika order digabung ke billing unit
       let targetSession = null;
-      if (sessionId) {
+
+      if (userRole === "PELANGGAN") {
+        // Server mendeteksi langsung apakah member sedang memiliki sesi bermain aktif
+        targetSession = await tx.rentalSession.findFirst({
+          where: {
+            customerId: userId,
+            status: { in: ["RUNNING", "PAUSED"] },
+          },
+          include: { unit: true },
+        });
+
+        if (targetSession) {
+          // Batasi maksimal 3 order belum lunas dalam 1 sesi bermain
+          const sessionPendingCount = await tx.foodOrder.count({
+            where: {
+              sessionId: targetSession.id,
+              paymentStatus: "PENDING",
+              status: { not: "CANCELLED" },
+            },
+          });
+          if (sessionPendingCount >= 3) {
+            throw new Error(
+              "Maksimal 3 pesanan F&B aktif dalam satu sesi bermain. Hubungi kasir untuk pesanan tambahan."
+            );
+          }
+        } else {
+          // Member tidak sedang main (Pesan Mandiri): anti-spam maksimal 1 order belum dibayar
+          const existingUnpaid = await tx.foodOrder.findFirst({
+            where: {
+              customerId: userId,
+              sessionId: null,
+              status: "PENDING_PAYMENT",
+              paymentStatus: "PENDING",
+            },
+          });
+          if (existingUnpaid) {
+            throw new Error(
+              `Kamu masih memiliki pesanan #${existingUnpaid.id} yang belum dibayar. Selesaikan pembayaran di kasir atau batalkan pesanan sebelumnya.`
+            );
+          }
+
+          if (totalQty > 5) {
+            throw new Error(
+              "Pesanan mandiri (tanpa sesi bermain aktif) dibatasi maksimal 5 item. Untuk pesanan besar, silakan pesan langsung di meja kasir."
+            );
+          }
+        }
+      } else if (sessionId) {
+        // Kasir/Admin memilih sesi unit tertentu
         targetSession = await tx.rentalSession.findUnique({
           where: { id: Number(sessionId) },
           include: { unit: true },
@@ -160,7 +244,7 @@ const createOrder = async (req, res) => {
           subtotal,
         });
 
-        // Kurangi stok produk
+        // Kurangi stok sementara (akan dikembalikan otomatis jika mandiri tidak dibayar > 15 menit)
         await tx.product.update({
           where: { id: product.id },
           data: {
@@ -169,7 +253,6 @@ const createOrder = async (req, res) => {
         });
       }
 
-      // Jika digabung ke sesi aktif, langsung masuk antrian dapur (QUEUED) & dibayar saat checkout sesi
       const initialStatus = targetSession ? "QUEUED" : "PENDING_PAYMENT";
 
       return tx.foodOrder.create({
@@ -197,7 +280,9 @@ const createOrder = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: "Pesanan jajanan berhasil dibuat.",
+      message: order.sessionId
+        ? `Pesanan masuk antrean dapur & digabung ke tagihan unit ${order.session?.unit?.kode}.`
+        : "Pesanan tercatat! Segera lakukan pembayaran di kasir dalam 15 menit sebelum otomatis hangus.",
       data: order,
     });
   } catch (error) {
@@ -209,6 +294,8 @@ const createOrder = async (req, res) => {
 // GET /api/fnb/orders/queue (Kasir & Admin - Antrian Pesanan Aktif)
 const getOrderQueue = async (req, res) => {
   try {
+    await expireUnpaidStandaloneOrders();
+
     const orders = await prisma.foodOrder.findMany({
       where: {
         status: { in: ["PENDING_PAYMENT", "QUEUED", "PREPARING"] },
@@ -227,6 +314,42 @@ const getOrderQueue = async (req, res) => {
     res
       .status(500)
       .json({ success: false, message: "Gagal memuat antrian pesanan." });
+  }
+};
+
+// GET /api/fnb/orders/my (Member - Cek Pesanan F&B Milik Sendiri & Info Sesi Aktif)
+const getMyOrders = async (req, res) => {
+  try {
+    await expireUnpaidStandaloneOrders();
+
+    const [orders, activeSession] = await Promise.all([
+      prisma.foodOrder.findMany({
+        where: { customerId: req.user.id },
+        include: {
+          session: { include: { unit: true } },
+          items: { include: { product: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
+      prisma.rentalSession.findFirst({
+        where: {
+          customerId: req.user.id,
+          status: { in: ["RUNNING", "PAUSED"] },
+        },
+        include: { unit: true },
+      }),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      activeSession: activeSession || null,
+      data: orders,
+    });
+  } catch (error) {
+    res
+      .status(500)
+      .json({ success: false, message: "Gagal memuat riwayat pesanan F&B." });
   }
 };
 
@@ -262,8 +385,20 @@ const updateOrderStatus = async (req, res) => {
         .json({ success: false, message: "Pesanan sudah dibatalkan." });
     }
 
+    // Cegah kasir memasak/menyelesaikan pesanan mandiri yang BELUM dibayar
+    if (
+      !order.sessionId &&
+      order.paymentStatus !== "PAID" &&
+      status !== "CANCELLED"
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "Pesanan mandiri wajib dibayar lunas di kasir terlebih dahulu sebelum diproses atau diantar.",
+      });
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
-      // Jika dibatalkan, kembalikan stok produk
       if (status === "CANCELLED") {
         for (const item of order.items) {
           await tx.product.update({
@@ -304,5 +439,6 @@ module.exports = {
   updateProduct,
   createOrder,
   getOrderQueue,
+  getMyOrders,
   updateOrderStatus,
 };
