@@ -31,7 +31,7 @@ Aplikasi web manajemen rental game di tempat (_on-site_) untuk mengelola operasi
 - **Sistem Autentikasi & Hak Akses:** Implementasi registrasi member, login berbasis JSON Web Token (JWT), _password hashing_ (`bcryptjs`), serta middleware otorisasi untuk role `ADMIN`, `PEGAWAI`, dan `PELANGGAN`.
 - **Manajemen Kategori & Unit Perangkat:** Pembuatan REST API CRUD untuk kategori tarif per jam, data unit beserta deskripsi dan tag lokasi, serta pengaturan status _maintenance_.
 
-Tahap 3 (3 Desember 2026) — Operasional POS Kasir, Portal Member & Admin, serta Pengamanan Anti-Spam
+### Tahap 3 (3 Desember 2026) — Operasional POS Kasir, Portal Member & Admin, serta Pengamanan Anti-Spam
 
 - **Live Per-Second Billing & Workstation Kasir**: Implementasi kontrol sesi bermain real-time (mulai, jeda, lanjut, pindah unit, dan berhenti) dengan sinkronisasi papan perangkat publik via Server-Sent Events (SSE), pencarian kode member otomatis, serta validasi shift aktif kasir sebelum transaksi berlangsung.
 - **Reservasi Anti-Spam & Penalti No-Show**: Pembangunan alur reservasi unit di portal member dan check-in kasir dengan batas waktu tahan (_hold time_ 15–30 menit), jeda (_cooldown_) antar-reservasi, serta penalti pembekuan sementara bagi member yang melewati batas check-in (_no-show_).
