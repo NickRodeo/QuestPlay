@@ -1,5 +1,6 @@
 const prisma = require("../config/db");
 
+// Shift harus diopen terlebih dahulu sebelum masuk ke suatu routes
 const requireOpenShift = async (req, res, next) => {
   try {
     const activeShift = await prisma.shift.findFirst({

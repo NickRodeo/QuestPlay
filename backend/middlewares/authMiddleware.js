@@ -1,5 +1,6 @@
 const jwt = require("jsonwebtoken");
 
+// User harus punya token yang valid terlebih dahulu sebelum masuk ke suatu routes
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
@@ -22,6 +23,7 @@ const verifyToken = (req, res, next) => {
   }
 };
 
+// Role tertentu saja yang boleh masuk ke suatu routes
 const requireRole = (...allowedRoles) => {
   return (req, res, next) => {
     if (!req.user || !allowedRoles.includes(req.user.role)) {
