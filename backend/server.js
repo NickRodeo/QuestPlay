@@ -19,7 +19,13 @@ const PORT = process.env.PORT || 5000;
 
 // Middleware Keamanan & Parser
 app.use(helmet()); // Melindungi HTTP headers
-app.use(cors()); // Mengizinkan akses dari Frontend React
+// app.use(cors()); // Mengizinkan akses dari Frontend React
+app.use(
+  cors({
+    origin: true,
+    credentials: true,
+  })
+);
 app.use(express.json()); // Parsing body JSON
 
 // Route API
@@ -61,6 +67,11 @@ app.get("/api/test-db", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`Server berjalan di http://localhost:${PORT}`);
-});
+if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Server QuestPlay berjalan di port ${PORT}`);
+  });
+}
+
+module.exports = app;
