@@ -7,10 +7,11 @@ const {
   createOrder,
   getOrderQueue,
   updateOrderStatus,
+  getMyOrders,
 } = require("../controllers/fnbController");
 const { verifyToken, requireRole } = require("../middlewares/authMiddleware");
+const { requireOpenShift } = require("../middlewares/shiftMiddleware");
 
-// Katalog Produk
 router.get("/products", getAllProducts);
 router.post("/products", verifyToken, requireRole("ADMIN"), createProduct);
 router.put(
@@ -20,7 +21,6 @@ router.put(
   updateProduct
 );
 
-// Pesanan Jajanan
 router.post("/orders", verifyToken, createOrder);
 router.get(
   "/orders/queue",
@@ -28,10 +28,12 @@ router.get(
   requireRole("ADMIN", "PEGAWAI"),
   getOrderQueue
 );
+router.get("/orders/my", verifyToken, getMyOrders);
 router.patch(
   "/orders/:id/status",
   verifyToken,
   requireRole("ADMIN", "PEGAWAI"),
+  requireOpenShift,
   updateOrderStatus
 );
 
