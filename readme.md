@@ -30,3 +30,10 @@ Aplikasi web manajemen rental game di tempat (_on-site_) untuk mengelola operasi
 - **Perancangan & Seeding Database MySQL:** Penyusunan skema relasional menggunakan Prisma ORM (11 tabel inti meliputi pengguna, kategori, unit, sesi bermain, reservasi, ulasan, jajanan, pembayaran, dan shift kasir) beserta _seeder_ data awal.
 - **Sistem Autentikasi & Hak Akses:** Implementasi registrasi member, login berbasis JSON Web Token (JWT), _password hashing_ (`bcryptjs`), serta middleware otorisasi untuk role `ADMIN`, `PEGAWAI`, dan `PELANGGAN`.
 - **Manajemen Kategori & Unit Perangkat:** Pembuatan REST API CRUD untuk kategori tarif per jam, data unit beserta deskripsi dan tag lokasi, serta pengaturan status _maintenance_.
+
+Tahap 3 (3 Desember 2026) — Operasional POS Kasir, Portal Member & Admin, serta Pengamanan Anti-Spam
+
+- **Live Per-Second Billing & Workstation Kasir**: Implementasi kontrol sesi bermain real-time (mulai, jeda, lanjut, pindah unit, dan berhenti) dengan sinkronisasi papan perangkat publik via Server-Sent Events (SSE), pencarian kode member otomatis, serta validasi shift aktif kasir sebelum transaksi berlangsung.
+- **Reservasi Anti-Spam & Penalti No-Show**: Pembangunan alur reservasi unit di portal member dan check-in kasir dengan batas waktu tahan (_hold time_ 15–30 menit), jeda (_cooldown_) antar-reservasi, serta penalti pembekuan sementara bagi member yang melewati batas check-in (_no-show_).
+- **F&B POS & Gamifikasi Quest**: Pemisahan jalur pesanan F&B antara _open-bill_ sesi bermain aktif dan pesanan mandiri wajib bayar di kasir (otomatis hangus dalam 15 menit jika belum dibayar untuk mencegah pesanan fiktif), serta sistem klaim dan verifikasi _reward code_ quest member oleh kasir.
+- **Portal Manajemen Admin**: Pengembangan antarmuka admin untuk pengelolaan unit, katalog produk dan stok F&B, riwayat shift kasir, serta ringkasan laporan operasional.
