@@ -29,7 +29,6 @@ const register = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    // Buat memberCode unik otomatis berdasarkan jumlah user
     const userCount = await prisma.user.count();
     const memberCode = `QP-${String(userCount + 1).padStart(4, "0")}`;
 
@@ -166,4 +165,43 @@ const getProfile = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getProfile };
+// GET /api/auth/members (Kasir & Admin - Daftar Member Aktif untuk POS)
+const getMembers = async (req, res) => {
+  try {
+    const q = (req.query.q || "").trim();
+    const members = await prisma.user.findMany({
+      where: {
+        role: "PELANGGAN",
+        status: "ACTIVE",
+        ...(q
+          ? {
+              OR: [
+                { name: { contains: q } },
+                { memberCode: { contains: q } },
+                { email: { contains: q } },
+              ],
+            }
+          : {}),
+      },
+      select: {
+        id: true,
+        memberCode: true,
+        name: true,
+        email: true,
+        phone: true,
+      },
+      orderBy: { name: "asc" },
+      take: 50,
+    });
+
+    res.status(200).json({ success: true, data: members });
+  } catch (error) {
+    console.error("Get members error:", error);
+    res.status(500).json({
+      success: false,
+      message: "Gagal memuat daftar member.",
+    });
+  }
+};
+
+module.exports = { register, login, getProfile, getMembers };
