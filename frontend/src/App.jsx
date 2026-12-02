@@ -6,6 +6,8 @@ import RegisterPage from "./pages/RegisterPage";
 import DashboardRedirect from "./pages/DashboardRedirect";
 import MemberPortal from "./pages/MemberPortal";
 import PublicBoardPage from "./pages/PublicBoardPage";
+import KasirWorkstation from "./pages/KasirWorkstation";
+import AdminDashboard from "./pages/AdminDashboard";
 
 export default function App() {
   return (
@@ -28,6 +30,22 @@ export default function App() {
             element={
               <ProtectedRoute allowedRoles={["PELANGGAN"]}>
                 <MemberPortal />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/kasir"
+            element={
+              <ProtectedRoute allowedRoles={["PEGAWAI", "ADMIN"]}>
+                <KasirWorkstation />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={["ADMIN"]}>
+                <AdminDashboard />
               </ProtectedRoute>
             }
           />
