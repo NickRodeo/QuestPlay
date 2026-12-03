@@ -38,12 +38,6 @@ export default function LoginPage() {
     }
   };
 
-  const fillDemo = (demoEmail) => {
-    setEmail(demoEmail);
-    setPassword("password123");
-    setError("");
-  };
-
   return (
     <div className="min-h-screen bg-[#09090B] text-zinc-100 grid lg:grid-cols-12">
       {/* Panel Kiri: Identitas & Konteks Sistem */}
@@ -226,45 +220,17 @@ export default function LoginPage() {
             </button>
           </form>
 
-          {/* Quick Fill Demo Accounts */}
-          <div className="pt-2 border-t border-zinc-800/80 space-y-2.5">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-              Akses Cepat Pengujian (Demo)
+          <div className="pt-2 border-t border-zinc-800/80">
+            <p className="text-center text-sm text-zinc-400">
+              Belum punya akun member?{" "}
+              <Link
+                to="/register"
+                className="text-amber-400 hover:text-amber-300 font-medium"
+              >
+                Daftar Member Baru
+              </Link>
             </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo("admin@questplay.id")}
-                className="py-2 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
-              >
-                Admin
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("kasir@questplay.id")}
-                className="py-2 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
-              >
-                Kasir
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo("member@questplay.id")}
-                className="py-2 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
-              >
-                Member
-              </button>
-            </div>
           </div>
-
-          <p className="text-center text-sm text-zinc-400">
-            Belum punya akun member?{" "}
-            <Link
-              to="/register"
-              className="text-amber-400 hover:text-amber-300 font-medium"
-            >
-              Daftar Member Baru
-            </Link>
-          </p>
         </div>
       </div>
     </div>
