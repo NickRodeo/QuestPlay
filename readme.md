@@ -37,3 +37,9 @@ Aplikasi web manajemen rental game di tempat (_on-site_) untuk mengelola operasi
 - **Reservasi Anti-Spam & Penalti No-Show**: Pembangunan alur reservasi unit di portal member dan check-in kasir dengan batas waktu tahan (_hold time_ 15–30 menit), jeda (_cooldown_) antar-reservasi, serta penalti pembekuan sementara bagi member yang melewati batas check-in (_no-show_).
 - **F&B POS & Gamifikasi Quest**: Pemisahan jalur pesanan F&B antara _open-bill_ sesi bermain aktif dan pesanan mandiri wajib bayar di kasir (otomatis hangus dalam 15 menit jika belum dibayar untuk mencegah pesanan fiktif), serta sistem klaim dan verifikasi _reward code_ quest member oleh kasir.
 - **Portal Manajemen Admin**: Pengembangan antarmuka admin untuk pengelolaan unit, katalog produk dan stok F&B, riwayat shift kasir, serta ringkasan laporan operasional.
+
+### Tahap 4 (6 Desember 2026) — Otomatisasi Kupon Quest saat Checkout & Optimasi Transaksi Cloud Database
+
+- **Penyederhanaan 3 Kategori Hadiah Quest**: Pembaruan skema `QuestClaim` (`rewardType`) serta perancangan ulang daftar misi member ke dalam 3 kategori hadiah utama: **Jam Bermain** (`PLAY_TIME`), **Gratis Snack** (`FREE_SNACK`), dan **Potongan Harga** (`DISCOUNT`).
+- **Klaim & Potongan Kupon Otomatis di Meja Kasir**: Penambahan endpoint kupon tersedia milik member (`GET /api/quests/member/:memberId/available`) serta integrasi pemilih kupon langsung di modal pelunasan sesi bermain dan pesanan F&B mandiri, sehingga tagihan terpotong secara real-time dan kupon otomatis hangus saat lunas tanpa input kode manual.
+- **Optimasi Transaksi & Antrean Cloud Database**: Penyesuaian batas waktu transaksi interaktif Prisma (`timeout: 15000`), paralelisasi pembaruan stok dan pencatatan klaim kupon via `Promise.all`, serta pemunculan pesanan berstatus `PENDING_PAYMENT` pada antrean F&B kasir untuk mendukung latensi database cloud (Aiven.io).
