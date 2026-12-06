@@ -1,6 +1,6 @@
 const prisma = require("../config/db");
 
-// Helper internal evaluasi quest member + status klaim dari tabel quest_claims
+// Helper internal evaluasi quest member + status klaim
 const evaluateMemberQuests = async (memberId) => {
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
@@ -15,7 +15,6 @@ const evaluateMemberQuests = async (memberId) => {
     lifetimeSessions,
     monthlySessions,
     monthlyOrders,
-    monthlyReservations,
     monthlyReviews,
     member,
     existingClaims,
@@ -45,12 +44,6 @@ const evaluateMemberQuests = async (memberId) => {
         createdAt: { gte: startOfMonth },
       },
       select: { total: true },
-    }),
-    prisma.reservation.count({
-      where: {
-        memberId,
-        status: "COMPLETED",
-      },
     }),
     prisma.unitReview.count({
       where: { memberId, createdAt: { gte: startOfMonth } },
@@ -83,6 +76,7 @@ const evaluateMemberQuests = async (memberId) => {
 
   const codeSuffix = member?.memberCode || `M${memberId}`;
 
+  // Hanya 3 Kategori Hadiah: PLAY_TIME, FREE_SNACK, DISCOUNT
   const rawQuests = [
     {
       id: "FIRST_PLAY",
@@ -92,7 +86,9 @@ const evaluateMemberQuests = async (memberId) => {
       target: 1,
       progress: Math.min(totalLifetimeSesi, 1),
       satuan: "sesi",
-      reward: "Gratis Es Teh / Minuman Rp 5.000",
+      rewardType: "FREE_SNACK",
+      rewardValue: 5000, // Gratis minuman/snack maks Rp 5.000
+      reward: "Gratis Snack / Minuman (Rp 5.000)",
       isCompleted: totalLifetimeSesi >= 1,
       rewardCode: totalLifetimeSesi >= 1 ? `QP-FIRST-${codeSuffix}` : null,
       seasonPeriod: null,
@@ -106,7 +102,9 @@ const evaluateMemberQuests = async (memberId) => {
       target: 2,
       progress: Math.min(uniqueCategories.size, 2),
       satuan: "kategori",
-      reward: "Voucher Diskon Sewa Rp 10.000",
+      rewardType: "DISCOUNT",
+      rewardValue: 10000, // Potongan harga Rp 10.000
+      reward: "Potongan Harga Rp 10.000",
       isCompleted: uniqueCategories.size >= 2,
       rewardCode:
         uniqueCategories.size >= 2 ? `QP-EXPLORE-${codeSuffix}` : null,
@@ -121,7 +119,9 @@ const evaluateMemberQuests = async (memberId) => {
       target: 3,
       progress: Math.min(monthlyHours, 3),
       satuan: "jam",
-      reward: "Gratis Main 1 Jam (Reguler)",
+      rewardType: "PLAY_TIME",
+      rewardValue: 60, // Gratis 60 menit (1 jam) bermain
+      reward: "Gratis Jam Bermain +1 Jam",
       isCompleted: monthlyHours >= 3,
       rewardCode:
         monthlyHours >= 3 ? `QP-MARATHON-${codeSuffix}-${seasonCode}` : null,
@@ -136,28 +136,13 @@ const evaluateMemberQuests = async (memberId) => {
       target: 2,
       progress: Math.min(monthlyNightSessions, 2),
       satuan: "sesi malam",
-      reward: "Bonus Waktu Bermain +30 Menit",
+      rewardType: "PLAY_TIME",
+      rewardValue: 30, // Gratis 30 menit bermain
+      reward: "Gratis Jam Bermain +30 Menit",
       isCompleted: monthlyNightSessions >= 2,
       rewardCode:
         monthlyNightSessions >= 2
           ? `QP-NIGHT-${codeSuffix}-${seasonCode}`
-          : null,
-      seasonPeriod: seasonCode,
-    },
-    {
-      id: "ON_TIME_RESERVATION",
-      tipe: "BULANAN",
-      judul: "Tepat Waktu",
-      deskripsi:
-        "Lakukan reservasi unit dan berhasil check-in minimal 2 kali bulan ini.",
-      target: 2,
-      progress: Math.min(monthlyReservations, 2),
-      satuan: "check-in",
-      reward: "Prioritas Hold Reservasi +15 Menit",
-      isCompleted: monthlyReservations >= 2,
-      rewardCode:
-        monthlyReservations >= 2
-          ? `QP-ONTIME-${codeSuffix}-${seasonCode}`
           : null,
       seasonPeriod: seasonCode,
     },
@@ -170,7 +155,9 @@ const evaluateMemberQuests = async (memberId) => {
       target: 30000,
       progress: Math.min(monthlyFnbSpend, 30000),
       satuan: "rupiah",
-      reward: "Gratis 1 Snack Pilihan",
+      rewardType: "FREE_SNACK",
+      rewardValue: 12000, // Gratis 1 snack maks Rp 12.000
+      reward: "Gratis 1 Snack Pilihan (s/d Rp 12.000)",
       isCompleted: monthlyFnbSpend >= 30000,
       rewardCode:
         monthlyFnbSpend >= 30000
@@ -187,7 +174,9 @@ const evaluateMemberQuests = async (memberId) => {
       target: 2,
       progress: Math.min(monthlyReviews, 2),
       satuan: "ulasan",
-      reward: "Voucher Diskon Rental Rp 5.000",
+      rewardType: "DISCOUNT",
+      rewardValue: 5000, // Potongan harga Rp 5.000
+      reward: "Potongan Harga Rp 5.000",
       isCompleted: monthlyReviews >= 2,
       rewardCode:
         monthlyReviews >= 2 ? `QP-REVIEW-${codeSuffix}-${seasonCode}` : null,
@@ -195,7 +184,6 @@ const evaluateMemberQuests = async (memberId) => {
     },
   ];
 
-  // Gabungkan status klaim dari tabel quest_claims
   const quests = rawQuests.map((q) => {
     const claimRecord = q.rewardCode ? claimedMap.get(q.rewardCode) : null;
     return {
@@ -232,12 +220,56 @@ const getMyQuests = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Gagal memuat progres quest member.",
-      detail: error.message,
     });
   }
 };
 
-// POST /api/quests/verify-code (Kasir & Admin - Cek Keaslian Sebelum Klaim)
+// GET /api/quests/member/:memberId/available (Kasir & Admin - Ambil Kupon Belum Diklaim saat Checkout)
+const getMemberAvailableClaims = async (req, res) => {
+  try {
+    const memberId = Number(req.params.memberId);
+    if (!memberId) {
+      return res
+        .status(400)
+        .json({ success: false, message: "memberId tidak valid." });
+    }
+
+    const { member, quests } = await evaluateMemberQuests(memberId);
+    if (!member) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Member tidak ditemukan." });
+    }
+
+    // Filter hanya quest yang SUDAH SELESAI dan BELUM DIKLAIM
+    const availableCoupons = quests
+      .filter((q) => q.isCompleted && !q.isClaimed && q.rewardCode)
+      .map((q) => ({
+        questId: q.id,
+        judul: q.judul,
+        tipe: q.tipe,
+        rewardType: q.rewardType, // PLAY_TIME | FREE_SNACK | DISCOUNT
+        rewardValue: q.rewardValue, // menit (untuk PLAY_TIME) atau rupiah (untuk FREE_SNACK / DISCOUNT)
+        reward: q.reward,
+        rewardCode: q.rewardCode,
+        seasonPeriod: q.seasonPeriod,
+      }));
+
+    res.status(200).json({
+      success: true,
+      member,
+      data: availableCoupons,
+    });
+  } catch (error) {
+    console.error("Get member available claims error:", error);
+    res.status(500).json({
+      success: false,
+      message: "Gagal memuat daftar kupon member.",
+    });
+  }
+};
+
+// POST /api/quests/verify-code (Opsional/Cadangan Manual)
 const verifyRewardCode = async (req, res) => {
   try {
     const { rewardCode } = req.body;
@@ -264,9 +296,7 @@ const verifyRewardCode = async (req, res) => {
     if (existingClaim) {
       return res.status(400).json({
         success: false,
-        message: `Kode hadiah ${cleanCode} SUDAH PERNAH DIKLAIM pada ${new Date(
-          existingClaim.claimedAt
-        ).toLocaleString("id-ID")}.`,
+        message: `Kode hadiah ${cleanCode} SUDAH PERNAH DIKLAIM.`,
       });
     }
 
@@ -282,10 +312,9 @@ const verifyRewardCode = async (req, res) => {
     });
 
     if (!member) {
-      return res.status(404).json({
-        success: false,
-        message: `Member dengan kode ${memberCode} tidak ditemukan.`,
-      });
+      return res
+        .status(404)
+        .json({ success: false, message: "Member tidak ditemukan." });
     }
 
     const { quests } = await evaluateMemberQuests(member.id);
@@ -296,41 +325,28 @@ const verifyRewardCode = async (req, res) => {
     if (!matchedQuest) {
       return res.status(400).json({
         success: false,
-        message:
-          "Kode tidak valid, syarat quest belum terpenuhi, atau periode bulan sudah kedaluwarsa.",
+        message: "Kode tidak valid atau syarat quest belum terpenuhi.",
       });
     }
 
     res.status(200).json({
       success: true,
       message: "Kode hadiah VALID dan siap diklaim!",
-      data: {
-        member: { name: member.name, memberCode: member.memberCode },
-        quest: {
-          id: matchedQuest.id,
-          judul: matchedQuest.judul,
-          tipe: matchedQuest.tipe,
-          reward: matchedQuest.reward,
-          rewardCode: matchedQuest.rewardCode,
-        },
-      },
+      data: { member, quest: matchedQuest },
     });
   } catch (error) {
-    console.error("Verify reward code error:", error);
     res.status(500).json({
       success: false,
       message: "Gagal memverifikasi kode hadiah.",
-      detail: error.message,
     });
   }
 };
 
-// POST /api/quests/claim-code (Kasir & Admin - Tukar Hadiah & Simpan ke Tabel quest_claims)
+// POST /api/quests/claim-code (Opsional/Cadangan Manual)
 const claimRewardCode = async (req, res) => {
   try {
     const { rewardCode } = req.body;
     const cashierId = req.user.id;
-
     if (!rewardCode) {
       return res
         .status(400)
@@ -339,68 +355,38 @@ const claimRewardCode = async (req, res) => {
 
     const cleanCode = rewardCode.trim().toUpperCase();
     const parts = cleanCode.split("-");
-    if (parts.length < 3 || parts[0] !== "QP") {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Format kode hadiah tidak dikenali.",
-        });
-    }
-
-    // 1. Cek di tabel quest_claims apakah sudah pernah dipakai
-    const existingClaim = await prisma.questClaim.findUnique({
-      where: { rewardCode: cleanCode },
-    });
-    if (existingClaim) {
-      return res.status(400).json({
-        success: false,
-        message: `Kode hadiah ${cleanCode} SUDAH PERNAH DIGUNAKAN pada ${new Date(
-          existingClaim.claimedAt
-        ).toLocaleString("id-ID")}.`,
-      });
-    }
-
-    // 2. Cari pemilik kode member
     const lastPart = parts[parts.length - 1];
     const hasSeasonSuffix = /^\d{6}$/.test(lastPart);
     const memberCode = hasSeasonSuffix
       ? parts.slice(2, -1).join("-")
       : parts.slice(2).join("-");
 
-    const member = await prisma.user.findUnique({
-      where: { memberCode },
-      select: { id: true, name: true, memberCode: true },
-    });
-
+    const member = await prisma.user.findUnique({ where: { memberCode } });
     if (!member) {
-      return res.status(404).json({
-        success: false,
-        message: `Member dengan kode ${memberCode} tidak ditemukan.`,
-      });
+      return res
+        .status(404)
+        .json({ success: false, message: "Member tidak ditemukan." });
     }
 
-    // 3. Validasi syarat quest di database
     const { quests } = await evaluateMemberQuests(member.id);
     const matchedQuest = quests.find(
-      (q) => q.isCompleted && q.rewardCode === cleanCode
+      (q) => q.isCompleted && !q.isClaimed && q.rewardCode === cleanCode
     );
 
     if (!matchedQuest) {
       return res.status(400).json({
         success: false,
-        message:
-          "Kode tidak valid, syarat quest belum terpenuhi, atau periode bulan sudah kedaluwarsa.",
+        message: "Kode tidak valid atau sudah pernah diklaim.",
       });
     }
 
-    // 4. Simpan permanen ke tabel quest_claims (otomatis hangus untuk pemakaian berikutnya)
     const claim = await prisma.questClaim.create({
       data: {
         memberId: member.id,
         cashierId,
         questId: matchedQuest.id,
         rewardCode: cleanCode,
+        rewardType: matchedQuest.rewardType,
         rewardName: matchedQuest.reward,
         seasonPeriod: matchedQuest.seasonPeriod,
       },
@@ -408,28 +394,21 @@ const claimRewardCode = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      message:
-        "Hadiah quest berhasil diklaim! Status quest member kini TERPAKAI.",
-      data: {
-        claimId: claim.id,
-        claimedAt: claim.claimedAt,
-        member: { name: member.name, memberCode: member.memberCode },
-        quest: {
-          judul: matchedQuest.judul,
-          tipe: matchedQuest.tipe,
-          reward: matchedQuest.reward,
-          rewardCode: matchedQuest.rewardCode,
-        },
-      },
+      message: "Hadiah quest berhasil diklaim!",
+      data: claim,
     });
   } catch (error) {
-    console.error("Claim reward code error:", error);
     res.status(500).json({
       success: false,
       message: "Gagal memproses klaim kode hadiah.",
-      detail: error.message,
     });
   }
 };
 
-module.exports = { getMyQuests, verifyRewardCode, claimRewardCode };
+module.exports = {
+  evaluateMemberQuests,
+  getMyQuests,
+  getMemberAvailableClaims,
+  verifyRewardCode,
+  claimRewardCode,
+};

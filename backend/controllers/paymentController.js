@@ -1,9 +1,72 @@
 const prisma = require("../config/db");
+const { evaluateMemberQuests } = require("./questController");
 
-// POST /api/payments (Kasir & Admin - Proses Pembayaran Sesi atau Order Jajanan Terpisah)
+// Helper hitung nominal potongan kupon berdasarkan jenis transaksi
+const calculateCouponDeductions = ({
+  coupons,
+  payableType,
+  rentalSubtotal = 0,
+  fnbSubtotal = 0,
+  tarifPerJam = 0,
+}) => {
+  let remainingRental = rentalSubtotal;
+  let remainingFnb = fnbSubtotal;
+  let totalDiscount = 0;
+  const appliedDetails = [];
+
+  for (const c of coupons) {
+    let cut = 0;
+
+    if (c.rewardType === "PLAY_TIME") {
+      // Hanya berlaku untuk tagihan sesi bermain
+      if (payableType !== "SESSION" || remainingRental <= 0) continue;
+      const freeAmount = Math.round((tarifPerJam / 60) * c.rewardValue);
+      cut = Math.min(remainingRental, freeAmount);
+      remainingRental -= cut;
+    } else if (c.rewardType === "FREE_SNACK") {
+      // Berlaku jika ada item F&B di tagihan sesi maupun order F&B mandiri
+      if (remainingFnb <= 0) continue;
+      cut = Math.min(remainingFnb, c.rewardValue);
+      remainingFnb -= cut;
+    } else if (c.rewardType === "DISCOUNT") {
+      // Potongan harga umum (bisa untuk sisa rental maupun F&B)
+      const currentRemaining = remainingRental + remainingFnb;
+      if (currentRemaining <= 0) continue;
+      cut = Math.min(currentRemaining, c.rewardValue);
+      if (remainingRental >= cut) {
+        remainingRental -= cut;
+      } else {
+        const leftover = cut - remainingRental;
+        remainingRental = 0;
+        remainingFnb = Math.max(0, remainingFnb - leftover);
+      }
+    }
+
+    if (cut > 0) {
+      totalDiscount += cut;
+      appliedDetails.push({
+        rewardCode: c.rewardCode,
+        rewardName: c.reward,
+        rewardType: c.rewardType,
+        potongan: cut,
+      });
+    }
+  }
+
+  return { totalDiscount, appliedDetails };
+};
+
+// POST /api/payments (Kasir & Admin - Proses Pembayaran + Otomatis Klaim Kupon Quest)
 const createPayment = async (req, res) => {
   try {
-    const { payableType, payableId, metode, uangDiterima } = req.body;
+    const {
+      payableType,
+      payableId,
+      metode,
+      uangDiterima,
+      selectedRewardCodes = [],
+    } = req.body;
+    const cashierId = req.user.id;
 
     if (!payableType || !["SESSION", "FOOD_ORDER"].includes(payableType)) {
       return res.status(400).json({
@@ -21,7 +84,11 @@ const createPayment = async (req, res) => {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      let tagihanTotal = 0;
+      let memberId = null;
+      let rentalSubtotal = 0;
+      let fnbSubtotal = 0;
+      let tarifPerJam = 0;
+      let originalTotal = 0;
 
       if (payableType === "SESSION") {
         const session = await tx.rentalSession.findUnique({
@@ -39,41 +106,13 @@ const createPayment = async (req, res) => {
           throw new Error("Tagihan sesi ini sudah lunas.");
         }
 
-        // Hitung ulang total gabungan (billing + jajanan pending yang terikat ke sesi)
-        const totalJajanan = session.foodOrders.reduce(
-          (sum, o) => sum + o.total,
-          0
-        );
-        tagihanTotal =
-          session.total > 0 ? session.total : session.subtotal + totalJajanan;
-
-        // Validasi uang tunai jika CASH
-        if (
-          metode === "CASH" &&
-          uangDiterima !== undefined &&
-          Number(uangDiterima) < tagihanTotal
-        ) {
-          throw new Error(
-            `Uang diterima kurang (Total tagihan: Rp ${tagihanTotal.toLocaleString(
-              "id-ID"
-            )}).`
-          );
-        }
-
-        // Tandai sesi & semua jajanan terikat menjadi PAID
-        await tx.rentalSession.update({
-          where: { id: session.id },
-          data: { paymentStatus: "PAID", total: tagihanTotal },
-        });
-
-        if (session.foodOrders.length > 0) {
-          await tx.foodOrder.updateMany({
-            where: { sessionId: session.id, paymentStatus: "PENDING" },
-            data: { paymentStatus: "PAID" },
-          });
-        }
+        memberId = session.customerId;
+        rentalSubtotal = session.subtotal;
+        tarifPerJam = session.tarifSnapshot;
+        fnbSubtotal = session.foodOrders.reduce((sum, o) => sum + o.total, 0);
+        originalTotal = rentalSubtotal + fnbSubtotal;
       } else {
-        // FOOD_ORDER mandiri (walk-in / tanpa sesi)
+        // FOOD_ORDER mandiri
         const order = await tx.foodOrder.findUnique({
           where: { id: Number(payableId) },
         });
@@ -88,20 +127,95 @@ const createPayment = async (req, res) => {
           throw new Error("Pesanan jajanan ini sudah lunas.");
         }
 
-        tagihanTotal = order.total;
+        memberId = order.customerId;
+        fnbSubtotal = order.total;
+        originalTotal = order.total;
+      }
 
-        if (
-          metode === "CASH" &&
-          uangDiterima !== undefined &&
-          Number(uangDiterima) < tagihanTotal
-        ) {
+      // Validasi kupon quest yang dipilih kasir
+      let validCoupons = [];
+      if (
+        Array.isArray(selectedRewardCodes) &&
+        selectedRewardCodes.length > 0
+      ) {
+        if (!memberId) {
           throw new Error(
-            `Uang diterima kurang (Total tagihan: Rp ${tagihanTotal.toLocaleString(
-              "id-ID"
-            )}).`
+            "Transaksi tamu Walk-In tidak dapat menggunakan kupon quest member."
           );
         }
+        const { quests } = await evaluateMemberQuests(memberId);
+        const uniqueCodes = [
+          ...new Set(selectedRewardCodes.map((c) => c.trim().toUpperCase())),
+        ];
 
+        for (const code of uniqueCodes) {
+          const matched = quests.find(
+            (q) => q.isCompleted && !q.isClaimed && q.rewardCode === code
+          );
+          if (!matched) {
+            throw new Error(
+              `Kupon ${code} tidak valid atau sudah pernah digunakan.`
+            );
+          }
+          validCoupons.push(matched);
+        }
+      }
+
+      const { totalDiscount, appliedDetails } = calculateCouponDeductions({
+        coupons: validCoupons,
+        payableType,
+        rentalSubtotal,
+        fnbSubtotal,
+        tarifPerJam,
+      });
+
+      const tagihanTotal = Math.max(0, originalTotal - totalDiscount);
+
+      // Validasi uang tunai jika CASH dan tagihan > 0
+      if (
+        metode === "CASH" &&
+        uangDiterima !== undefined &&
+        Number(uangDiterima) < tagihanTotal
+      ) {
+        throw new Error(
+          `Uang diterima kurang (Total tagihan setelah kupon: Rp ${tagihanTotal.toLocaleString(
+            "id-ID"
+          )}).`
+        );
+      }
+
+      // Simpan klaim kupon yang terpakai ke tabel quest_claims (otomatis hangus)
+      for (const applied of appliedDetails) {
+        const couponObj = validCoupons.find(
+          (c) => c.rewardCode === applied.rewardCode
+        );
+        await tx.questClaim.create({
+          data: {
+            memberId,
+            cashierId,
+            questId: couponObj.id,
+            rewardCode: couponObj.rewardCode,
+            rewardType: couponObj.rewardType,
+            rewardName: couponObj.reward,
+            seasonPeriod: couponObj.seasonPeriod,
+          },
+        });
+      }
+
+      // Update status lunas pada SESSION atau FOOD_ORDER
+      if (payableType === "SESSION") {
+        await tx.rentalSession.update({
+          where: { id: Number(payableId) },
+          data: { paymentStatus: "PAID", total: tagihanTotal },
+        });
+        await tx.foodOrder.updateMany({
+          where: { sessionId: Number(payableId), paymentStatus: "PENDING" },
+          data: { paymentStatus: "PAID" },
+        });
+      } else {
+        const order = await tx.foodOrder.findUnique({
+          where: { id: Number(payableId) },
+        });
         await tx.foodOrder.update({
           where: { id: order.id },
           data: {
@@ -133,14 +247,27 @@ const createPayment = async (req, res) => {
           ? Math.max(0, Number(uangDiterima) - tagihanTotal)
           : 0;
 
-      return { payment, tagihanTotal, kembalian };
+      return {
+        payment,
+        originalTotal,
+        totalDiscount,
+        appliedDetails,
+        tagihanTotal,
+        kembalian,
+      };
     });
 
     res.status(201).json({
       success: true,
-      message: "Pembayaran berhasil dicatat.",
+      message:
+        result.appliedDetails.length > 0
+          ? `Pembayaran lunas! ${result.appliedDetails.length} kupon quest otomatis diklaim.`
+          : "Pembayaran berhasil dicatat.",
       data: result.payment,
       ringkasan: {
+        tagihanAwal: result.originalTotal,
+        potonganKupon: result.totalDiscount,
+        kuponDipakai: result.appliedDetails,
         totalTagihan: result.tagihanTotal,
         uangDiterima:
           metode === "CASH"
@@ -155,7 +282,7 @@ const createPayment = async (req, res) => {
   }
 };
 
-// GET /api/payments (Admin & Pegawai - Riwayat Pembayaran)
+// GET /api/payments (Tetap sama)
 const getAllPayments = async (req, res) => {
   try {
     const { metode, payableType } = req.query;
