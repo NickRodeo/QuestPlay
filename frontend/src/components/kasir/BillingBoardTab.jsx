@@ -71,11 +71,14 @@ export default function BillingBoardTab({ hasActiveShift }) {
   const [moveSession, setMoveSession] = useState(null);
   const [targetUnitId, setTargetUnitId] = useState("");
 
-  // Modal Pembayaran Sesi
+  // Modal Pembayaran Sesi + Kupon Quest Member
   const [paySession, setPaySession] = useState(null);
   const [payMethod, setPayMethod] = useState("CASH");
   const [uangDiterima, setUangDiterima] = useState("");
   const [payReceipt, setPayReceipt] = useState(null);
+  const [memberCoupons, setMemberCoupons] = useState([]);
+  const [selectedCoupons, setSelectedCoupons] = useState([]);
+  const [loadingCoupons, setLoadingCoupons] = useState(false);
 
   const fetchBoard = useCallback(async () => {
     try {
@@ -235,7 +238,52 @@ export default function BillingBoardTab({ hasActiveShift }) {
     }
   };
 
-  const openPaymentModal = (session) => {
+  const computeSessionPaymentSummary = (session, selectedCodes) => {
+    const rentalSubtotal = session.subtotal || 0;
+    const fnbSubtotal = (session.foodOrders || [])
+      .filter((o) => o.paymentStatus === "PENDING")
+      .reduce((sum, o) => sum + (o.total || 0), 0);
+    const tagihanAwal = rentalSubtotal + fnbSubtotal;
+    const tarifPerJam = session.tarifSnapshot || 0;
+
+    let remRental = rentalSubtotal;
+    let remFnb = fnbSubtotal;
+    let potongan = 0;
+
+    const activeCoupons = memberCoupons.filter((c) =>
+      selectedCodes.includes(c.rewardCode)
+    );
+
+    for (const c of activeCoupons) {
+      let cut = 0;
+      if (c.rewardType === "PLAY_TIME" && remRental > 0) {
+        cut = Math.min(
+          remRental,
+          Math.round((tarifPerJam / 60) * c.rewardValue)
+        );
+        remRental -= cut;
+      } else if (c.rewardType === "FREE_SNACK" && remFnb > 0) {
+        cut = Math.min(remFnb, c.rewardValue);
+        remFnb -= cut;
+      } else if (c.rewardType === "DISCOUNT") {
+        const remTotal = remRental + remFnb;
+        cut = Math.min(remTotal, c.rewardValue);
+        if (remRental >= cut) {
+          remRental -= cut;
+        } else {
+          const left = cut - remRental;
+          remRental = 0;
+          remFnb = Math.max(0, remFnb - left);
+        }
+      }
+      potongan += cut;
+    }
+
+    const tagihanAkhir = Math.max(0, tagihanAwal - potongan);
+    return { rentalSubtotal, fnbSubtotal, tagihanAwal, potongan, tagihanAkhir };
+  };
+
+  const openPaymentModal = async (session) => {
     if (!hasActiveShift) {
       setFeedback({
         type: "error",
@@ -248,6 +296,36 @@ export default function BillingBoardTab({ hasActiveShift }) {
     setPayMethod("CASH");
     setUangDiterima(String(tagihan));
     setPayReceipt(null);
+    setMemberCoupons([]);
+    setSelectedCoupons([]);
+
+    if (session.customerId) {
+      setLoadingCoupons(true);
+      try {
+        const res = await api.get(
+          `/quests/member/${session.customerId}/available`
+        );
+        setMemberCoupons(res.data.data || []);
+      } catch (err) {
+        console.error("Gagal memuat kupon member:", err);
+      } finally {
+        setLoadingCoupons(false);
+      }
+    }
+  };
+
+  const toggleCouponSelection = (rewardCode) => {
+    if (!paySession) return;
+    const nextSelected = selectedCoupons.includes(rewardCode)
+      ? selectedCoupons.filter((c) => c !== rewardCode)
+      : [...selectedCoupons, rewardCode];
+
+    setSelectedCoupons(nextSelected);
+    const { tagihanAkhir } = computeSessionPaymentSummary(
+      paySession,
+      nextSelected
+    );
+    setUangDiterima(String(tagihanAkhir));
   };
 
   const handleProcessPayment = async (e) => {
@@ -260,6 +338,7 @@ export default function BillingBoardTab({ hasActiveShift }) {
         payableId: paySession.id,
         metode: payMethod,
         uangDiterima: payMethod === "CASH" ? Number(uangDiterima) : undefined,
+        selectedRewardCodes: selectedCoupons,
       });
       setPayReceipt(res.data.ringkasan);
       await fetchBoard();
@@ -753,133 +832,258 @@ export default function BillingBoardTab({ hasActiveShift }) {
       )}
 
       {/* Modal Proses Pembayaran Sesi */}
-      {paySession && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-xl bg-[#111114] border border-zinc-800 p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h3 className="text-base font-bold text-white">
-                Pembayaran Sesi — Unit {paySession.unit?.kode}
-              </h3>
-              <button
-                onClick={() => setPaySession(null)}
-                className="text-zinc-500 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {payReceipt ? (
-              <div className="space-y-4">
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>Pembayaran lunas dan tercatat ke kas shift!</span>
-                </div>
-                <div className="p-4 rounded-lg bg-zinc-900 border border-zinc-800 space-y-2 text-xs">
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400">Total Tagihan</span>
-                    <span className="font-mono text-white">
-                      Rp {payReceipt.totalTagihan.toLocaleString("id-ID")}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-zinc-400">Uang Diterima</span>
-                    <span className="font-mono text-white">
-                      Rp {payReceipt.uangDiterima.toLocaleString("id-ID")}
-                    </span>
-                  </div>
-                  <div className="flex justify-between pt-2 border-t border-zinc-800">
-                    <span className="font-semibold text-zinc-300">
-                      Kembalian
-                    </span>
-                    <span className="font-mono font-bold text-emerald-400">
-                      Rp {payReceipt.kembalian.toLocaleString("id-ID")}
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPaySession(null)}
-                  className="w-full h-9 rounded-lg bg-amber-500 text-zinc-950 font-semibold text-xs cursor-pointer"
-                >
-                  Tutup
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleProcessPayment} className="space-y-4">
-                <div className="p-3.5 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-between">
-                  <span className="text-xs text-zinc-400">
-                    Total Tagihan (Rental + F&B)
-                  </span>
-                  <span className="text-lg font-bold font-mono text-amber-400">
-                    Rp {Number(paySession.tagihanFinal).toLocaleString("id-ID")}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: "CASH", label: "Tunai (Cash)" },
-                    { id: "GATEWAY", label: "QRIS / Transfer" },
-                  ].map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setPayMethod(m.id)}
-                      className={`h-10 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        payMethod === m.id
-                          ? "bg-amber-500/15 border-amber-500 text-amber-300"
-                          : "bg-zinc-900 border-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-
-                {payMethod === "CASH" && (
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-zinc-300">
-                      Uang Tunai Diterima (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={paySession.tagihanFinal}
-                      required
-                      value={uangDiterima}
-                      onChange={(e) => setUangDiterima(e.target.value)}
-                      className="w-full h-10 px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
-                    />
-                    <p className="text-xs font-mono text-emerald-400">
-                      Kembalian: Rp{" "}
-                      {Math.max(
-                        0,
-                        Number(uangDiterima || 0) -
-                          Number(paySession.tagihanFinal)
-                      ).toLocaleString("id-ID")}
+      {/* Modal Proses Pembayaran Sesi */}
+      {paySession &&
+        (() => {
+          const summary = computeSessionPaymentSummary(
+            paySession,
+            selectedCoupons
+          );
+          return (
+            <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+              <div className="w-full max-w-md rounded-xl bg-[#111114] border border-zinc-800 p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      Pembayaran Sesi — Unit {paySession.unit?.kode}
+                    </h3>
+                    <p className="text-xs text-zinc-400">
+                      {paySession.customer?.name
+                        ? `${paySession.customer.name} (${paySession.customer.memberCode})`
+                        : paySession.namaPelanggan || "Tamu Walk-In"}
                     </p>
                   </div>
-                )}
-
-                <div className="flex justify-end gap-2 pt-2">
                   <button
-                    type="button"
                     onClick={() => setPaySession(null)}
-                    className="px-4 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+                    className="text-zinc-500 hover:text-white"
                   >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs cursor-pointer"
-                  >
-                    {submitting ? "Memproses..." : "Konfirmasi Lunas"}
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
+
+                {payReceipt ? (
+                  <div className="space-y-4">
+                    <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span>Pembayaran lunas dan tercatat ke kas shift!</span>
+                    </div>
+                    <div className="p-4 rounded-lg bg-zinc-900 border border-zinc-800 space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-zinc-400">Tagihan Awal</span>
+                        <span className="font-mono text-zinc-300">
+                          Rp {payReceipt.tagihanAwal.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      {payReceipt.potonganKupon > 0 && (
+                        <div className="flex justify-between text-emerald-400">
+                          <span>
+                            Potongan Kupon (
+                            {payReceipt.kuponDipakai?.length || 0})
+                          </span>
+                          <span className="font-mono">
+                            - Rp{" "}
+                            {payReceipt.potonganKupon.toLocaleString("id-ID")}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-zinc-300">Total Dibayar</span>
+                        <span className="font-mono text-white">
+                          Rp {payReceipt.totalTagihan.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-400">Uang Diterima</span>
+                        <span className="font-mono text-white">
+                          Rp {payReceipt.uangDiterima.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      <div className="flex justify-between pt-2 border-t border-zinc-800">
+                        <span className="font-semibold text-zinc-300">
+                          Kembalian
+                        </span>
+                        <span className="font-mono font-bold text-emerald-400">
+                          Rp {payReceipt.kembalian.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPaySession(null)}
+                      className="w-full h-9 rounded-lg bg-amber-500 text-zinc-950 font-semibold text-xs cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleProcessPayment} className="space-y-4">
+                    {/* Rincian Tagihan */}
+                    <div className="p-3.5 rounded-lg bg-zinc-900 border border-zinc-800 space-y-1.5 text-xs">
+                      <div className="flex justify-between text-zinc-400">
+                        <span>Sewa Unit</span>
+                        <span className="font-mono">
+                          Rp {summary.rentalSubtotal.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-zinc-400">
+                        <span>Pesanan F&B</span>
+                        <span className="font-mono">
+                          Rp {summary.fnbSubtotal.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                      {summary.potongan > 0 && (
+                        <div className="flex justify-between text-emerald-400 font-semibold">
+                          <span>Potongan Kupon Quest</span>
+                          <span className="font-mono">
+                            - Rp {summary.potongan.toLocaleString("id-ID")}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
+                        <span className="font-semibold text-zinc-200">
+                          Total Akhir
+                        </span>
+                        <span className="text-lg font-bold font-mono text-amber-400">
+                          Rp {summary.tagihanAkhir.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Daftar Kupon Quest Member yang Belum Diklaim */}
+                    {paySession.customerId && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-amber-400">
+                            Kupon Hadiah Quest Tersedia
+                          </span>
+                          {loadingCoupons && (
+                            <span className="text-[11px] text-zinc-500">
+                              Mengecek...
+                            </span>
+                          )}
+                        </div>
+
+                        {!loadingCoupons && memberCoupons.length === 0 ? (
+                          <p className="text-[11px] text-zinc-500 bg-zinc-900/60 border border-zinc-800 rounded-lg px-3 py-2">
+                            Member ini belum memiliki kupon quest siap klaim.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {memberCoupons.map((c) => {
+                              const isChecked = selectedCoupons.includes(
+                                c.rewardCode
+                              );
+                              const isSnackDisabled =
+                                c.rewardType === "FREE_SNACK" &&
+                                summary.fnbSubtotal <= 0;
+
+                              return (
+                                <button
+                                  key={c.rewardCode}
+                                  type="button"
+                                  disabled={isSnackDisabled}
+                                  onClick={() =>
+                                    toggleCouponSelection(c.rewardCode)
+                                  }
+                                  className={`w-full p-2.5 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    isChecked
+                                      ? "bg-emerald-500/15 border-emerald-500 text-white"
+                                      : "bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                                  }`}
+                                >
+                                  <div>
+                                    <span className="text-xs font-semibold block">
+                                      {c.reward}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-zinc-400">
+                                      {c.judul} • {c.rewardCode}
+                                      {isSnackDisabled
+                                        ? " (Tidak ada item F&B)"
+                                        : ""}
+                                    </span>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                                      isChecked
+                                        ? "bg-emerald-500 text-zinc-950"
+                                        : "bg-zinc-800 text-zinc-400"
+                                    }`}
+                                  >
+                                    {isChecked ? "Dipakai" : "Gunakan"}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {[
+                        { id: "CASH", label: "Tunai (Cash)" },
+                        { id: "GATEWAY", label: "QRIS / Transfer" },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setPayMethod(m.id)}
+                          className={`h-10 rounded-lg border text-xs font-semibold cursor-pointer ${
+                            payMethod === m.id
+                              ? "bg-amber-500/15 border-amber-500 text-amber-300"
+                              : "bg-zinc-900 border-zinc-800 text-zinc-400"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {payMethod === "CASH" && (
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-zinc-300">
+                          Uang Tunai Diterima (Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min={summary.tagihanAkhir}
+                          required
+                          value={uangDiterima}
+                          onChange={(e) => setUangDiterima(e.target.value)}
+                          className="w-full h-10 px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-sm font-mono text-white focus:outline-none focus:border-amber-500"
+                        />
+                        <p className="text-xs font-mono text-emerald-400">
+                          Kembalian: Rp{" "}
+                          {Math.max(
+                            0,
+                            Number(uangDiterima || 0) - summary.tagihanAkhir
+                          ).toLocaleString("id-ID")}
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setPaySession(null)}
+                        className="px-4 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs cursor-pointer"
+                      >
+                        {submitting ? "Memproses..." : "Konfirmasi Lunas"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 }
