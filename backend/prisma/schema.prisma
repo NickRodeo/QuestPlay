@@ -305,9 +305,10 @@ model QuestClaim {
   memberId     Int
   cashierId    Int
   questId      String   // Contoh: FIRST_PLAY, MARATHON_GAMER, NIGHT_OWL
-  rewardCode   String   @unique // Contoh: QP-FIRST-QP-0001 (Unique di level DB!)
-  rewardName   String   // Contoh: Gratis Es Teh / Minuman Rp 5.000
-  seasonPeriod String?  // Contoh: 202611 (null jika quest PERMANEN)
+  rewardCode   String   @unique // Contoh: QP-FIRST-QP-0001
+  rewardType   String   @default("DISCOUNT") // PLAY_TIME | FREE_SNACK | DISCOUNT
+  rewardName   String   // Contoh: Gratis Main 1 Jam
+  seasonPeriod String?  // Contoh: 202612 (null jika quest PERMANEN)
   claimedAt    DateTime @default(now())
 
   member       User     @relation("MemberQuestClaims", fields: [memberId], references: [id])
