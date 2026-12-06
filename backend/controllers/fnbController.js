@@ -292,78 +292,65 @@ const createOrder = async (req, res) => {
 };
 
 // GET /api/fnb/orders/queue (Kasir & Admin - Antrian Pesanan Aktif)
+// GET /api/fnb/orders/queue (Kasir & Admin - Antrean F&B)
 const getOrderQueue = async (req, res) => {
   try {
-    await expireUnpaidStandaloneOrders();
-
-    const order = await prisma.$transaction(
-      async (tx) => {
-        // 1. Cek stok & potong stok semua item secara paralel (lebih cepat di cloud DB)
-        const productIds = items.map((i) => Number(i.productId));
-        const products = await tx.product.findMany({
-          where: { id: { in: productIds } },
-        });
-        const productMap = new Map(products.map((p) => [p.id, p]));
-
-        let total = 0;
-        const orderItemsData = [];
-
-        for (const item of items) {
-          const prod = productMap.get(Number(item.productId));
-          if (!prod)
-            throw new Error(`Produk ID ${item.productId} tidak ditemukan.`);
-          if (prod.stok < item.qty) {
-            throw new Error(
-              `Stok ${prod.nama} tidak mencukupi (sisa: ${prod.stok}).`
-            );
-          }
-
-          const subtotal = prod.harga * item.qty;
-          total += subtotal;
-
-          orderItemsData.push({
-            productId: prod.id,
-            qty: item.qty,
-            hargaSatuan: prod.harga,
-            subtotal,
-          });
-        }
-
-        // Kurangi stok semua item secara bersamaan
-        await Promise.all(
-          orderItemsData.map((it) =>
-            tx.product.update({
-              where: { id: it.productId },
-              data: { stok: { decrement: it.qty } },
-            })
-          )
-        );
-
-        // 2. Buat pesanan F&B
-        return await tx.foodOrder.create({
-          data: {
-            sessionId: sessionId ? Number(sessionId) : null,
-            customerId: req.user?.id || null,
-            total,
-            status: sessionId ? "QUEUED" : "PENDING_PAYMENT",
-            paymentStatus: "PENDING",
-            items: { create: orderItemsData },
-          },
-          include: { items: { include: { product: true } } },
-        });
+    // Opsional: Otomatis batalkan pesanan PENDING_PAYMENT yang lewat dari 15 menit & kembalikan stok
+    const fifteenMinsAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const expiredOrders = await prisma.foodOrder.findMany({
+      where: {
+        status: "PENDING_PAYMENT",
+        paymentStatus: "PENDING",
+        createdAt: { lt: fifteenMinsAgo },
       },
-      {
-        maxWait: 10000, // Maksimal tunggu koneksi 10 detik
-        timeout: 15000, // Maksimal durasi transaksi 15 detik (dari default 5 detik)
-      }
-    );
+      include: { items: true },
+    });
 
-    res.status(200).json({ success: true, data: orders });
+    for (const exp of expiredOrders) {
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.foodOrder.update({
+            where: { id: exp.id },
+            data: { status: "CANCELLED" },
+          });
+          await Promise.all(
+            exp.items.map((it) =>
+              tx.product.update({
+                where: { id: it.productId },
+                data: { stok: { increment: it.qty } },
+              })
+            )
+          );
+        },
+        { maxWait: 10000, timeout: 15000 }
+      );
+    }
+
+    // Ambil semua pesanan aktif termasuk PENDING_PAYMENT agar muncul di tab kasir
+    const orders = await prisma.foodOrder.findMany({
+      where: {
+        status: {
+          in: ["PENDING_PAYMENT", "QUEUED", "PREPARING"],
+        },
+      },
+      include: {
+        customer: { select: { id: true, name: true, memberCode: true } },
+        session: { include: { unit: { select: { kode: true } } } },
+        items: { include: { product: { select: { nama: true } } } },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    res.status(200).json({
+      success: true,
+      data: orders,
+    });
   } catch (error) {
-    console.error("Get order queue error:", error);
-    res
-      .status(500)
-      .json({ success: false, message: "Gagal memuat antrian pesanan." });
+    console.error("Get F&B queue error:", error);
+    res.status(500).json({
+      success: false,
+      message: "Gagal memuat antrean F&B.",
+    });
   }
 };
 
