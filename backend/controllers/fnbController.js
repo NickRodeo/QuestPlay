@@ -296,17 +296,67 @@ const getOrderQueue = async (req, res) => {
   try {
     await expireUnpaidStandaloneOrders();
 
-    const orders = await prisma.foodOrder.findMany({
-      where: {
-        status: { in: ["PENDING_PAYMENT", "QUEUED", "PREPARING"] },
+    const order = await prisma.$transaction(
+      async (tx) => {
+        // 1. Cek stok & potong stok semua item secara paralel (lebih cepat di cloud DB)
+        const productIds = items.map((i) => Number(i.productId));
+        const products = await tx.product.findMany({
+          where: { id: { in: productIds } },
+        });
+        const productMap = new Map(products.map((p) => [p.id, p]));
+
+        let total = 0;
+        const orderItemsData = [];
+
+        for (const item of items) {
+          const prod = productMap.get(Number(item.productId));
+          if (!prod)
+            throw new Error(`Produk ID ${item.productId} tidak ditemukan.`);
+          if (prod.stok < item.qty) {
+            throw new Error(
+              `Stok ${prod.nama} tidak mencukupi (sisa: ${prod.stok}).`
+            );
+          }
+
+          const subtotal = prod.harga * item.qty;
+          total += subtotal;
+
+          orderItemsData.push({
+            productId: prod.id,
+            qty: item.qty,
+            hargaSatuan: prod.harga,
+            subtotal,
+          });
+        }
+
+        // Kurangi stok semua item secara bersamaan
+        await Promise.all(
+          orderItemsData.map((it) =>
+            tx.product.update({
+              where: { id: it.productId },
+              data: { stok: { decrement: it.qty } },
+            })
+          )
+        );
+
+        // 2. Buat pesanan F&B
+        return await tx.foodOrder.create({
+          data: {
+            sessionId: sessionId ? Number(sessionId) : null,
+            customerId: req.user?.id || null,
+            total,
+            status: sessionId ? "QUEUED" : "PENDING_PAYMENT",
+            paymentStatus: "PENDING",
+            items: { create: orderItemsData },
+          },
+          include: { items: { include: { product: true } } },
+        });
       },
-      include: {
-        session: { include: { unit: true } },
-        customer: { select: { id: true, name: true, memberCode: true } },
-        items: { include: { product: true } },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+      {
+        maxWait: 10000, // Maksimal tunggu koneksi 10 detik
+        timeout: 15000, // Maksimal durasi transaksi 15 detik (dari default 5 detik)
+      }
+    );
 
     res.status(200).json({ success: true, data: orders });
   } catch (error) {
